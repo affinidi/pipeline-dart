@@ -34,8 +34,8 @@ jobs:
         with:
           channel: stable
           version: ${{ inputs.flutter-version }}
-      - uses: flutter-actions/setup-pubdev-credentials@v1
-      - uses: bluefireteam/melos-action@v3
+      - uses: flutter-actions/setup-pubdev-credentials@2bee905b7704ff12e0d8366e69253e8429438170 # v1.1
+      - uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
           publish: ${{ inputs.publish }}

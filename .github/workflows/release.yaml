@@ -16,13 +16,38 @@ on:
         required: false
         default: '8.7.0'
 
+    # Declared (optional) so callers can pass exactly these instead of
+    # `secrets: inherit`. Callers using inherit keep working.
+    secrets:
+      SNYK_SCANNER_TOKEN:
+        description: Snyk token for the security scan
+        required: false
+      SNYK_SCANNER_REGION:
+        description: Snyk region for the security scan
+        required: false
+      SNYK_GLOBAL_POLICY:
+        description: Snyk policy for the security scan
+        required: false
+      RELEASE_BOT_APP_ID:
+        description: GitHub App ID of the release bot
+        required: false
+      RELEASE_BOT_PKEY:
+        description: private key of that GitHub App
+        required: false
+
 jobs:
   dart-scan:
-    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@main
+    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@5ef38f287d51633386c14e42ecd4e51ea4c8aa92 # main, 2026-11-25
+    # The scanner only reads the code: pass it its own secrets, not every one.
+    permissions:
+      contents: read
     with:
       repo-path: ${{ inputs.repo-path }}
       flutter-version: ${{ inputs.flutter-version }}
-    secrets: inherit
+    secrets:
+      SNYK_SCANNER_TOKEN: ${{ secrets.SNYK_SCANNER_TOKEN }}
+      SNYK_SCANNER_REGION: ${{ secrets.SNYK_SCANNER_REGION }}
+      SNYK_GLOBAL_POLICY: ${{ secrets.SNYK_GLOBAL_POLICY }}
   build:
     needs: [dart-scan]
     runs-on: ubuntu-latest
@@ -60,7 +85,7 @@ jobs:
         with:
           channel: stable
           version: ${{ inputs.flutter-version }}
-      - uses: bluefireteam/melos-action@v3
+      - uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
           run-versioning: true

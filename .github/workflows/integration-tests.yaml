@@ -37,7 +37,7 @@ jobs:
         run: echo $TESTING_ENV_FILE_CONTENT | base64 --decode > "$WORKDIR/.env"
 
       - name: Set up melos
-        uses: bluefireteam/melos-action@v3
+        uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
 
