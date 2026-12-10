@@ -155,6 +155,7 @@ jobs:
         if: ${{ inputs.package == true }}
         env:
           PANA_MIN_SCORE_INPUT: ${{ inputs.pana_min_score }}
+          PANA_ALLOW_FAILURE: ${{ inputs.pana_allow_failure }}
         run: |
           export PATH="$PATH:$HOME/.pub-cache/bin"
           export PANA_MIN_SCORE="${PANA_MIN_SCORE_INPUT}"
@@ -208,12 +209,15 @@ jobs:
           OVERALL_EXIT_CODE=0
           melos exec --no-private -- $GITHUB_WORKSPACE/.github/scripts/analyze_package.sh || OVERALL_EXIT_CODE=$?
           
-          if [ "${{ inputs.pana_allow_failure }}" = "false" ] && [ $OVERALL_EXIT_CODE -ne 0 ]; then
+          if [ "$PANA_ALLOW_FAILURE" = "false" ] && [ $OVERALL_EXIT_CODE -ne 0 ]; then
             exit $OVERALL_EXIT_CODE
           fi
       
       - name: Generate Pana Summary
         if: ${{ inputs.package == true && github.event_name == 'pull_request' }}
+        env:
+          PANA_MIN_SCORE_INPUT: ${{ inputs.pana_min_score }}
+          PANA_ALLOW_FAILURE: ${{ inputs.pana_allow_failure }}
         run: |
           echo "# 📊 Pana Analysis Results" > pana_summary.md
           echo "" >> pana_summary.md
@@ -229,7 +233,7 @@ jobs:
               if [ "$score" = "N/A" ]; then
                 status="❌ Failed"
                 issues="Analysis failed"
-              elif [ "$score" -lt ${{ inputs.pana_min_score }} ]; then
+              elif [ "$score" -lt "$PANA_MIN_SCORE_INPUT" ]; then
                 status="⚠️ Below threshold"
                 issues=$(jq -r '[.suggestions[]?.title // empty] | join(", ")' "$result_file" | head -c 100)
                 if [ ${#issues} -gt 95 ]; then
@@ -245,8 +249,8 @@ jobs:
           done
           
           echo "" >> pana_summary.md
-          echo "**Minimum required score:** ${{ inputs.pana_min_score }}" >> pana_summary.md
-          echo "**Allow failures:** ${{ inputs.pana_allow_failure }}" >> pana_summary.md
+          echo "**Minimum required score:** ${PANA_MIN_SCORE_INPUT}" >> pana_summary.md
+          echo "**Allow failures:** ${PANA_ALLOW_FAILURE}" >> pana_summary.md
       
       - name: Comment PR with Pana Results
         if: ${{ inputs.package == true && github.event_name == 'pull_request' }}
