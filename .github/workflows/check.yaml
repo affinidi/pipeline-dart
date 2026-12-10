@@ -26,27 +26,34 @@ on:
         default: true
         type: boolean
       env_vars:
-        description: "Environment variables that will be passed to the build"
+        description: >-
+          Environment variables for the build, one NAME=value per line. NAME is
+          letters, digits and _, and may not be one that changes how later steps
+          run (PATH, BASH_ENV, ENV, LD_*, NODE_OPTIONS, GITHUB_*, RUNNER_*,
+          ACTIONS_*). Values are literal, not shell-expanded. Blank lines and
+          lines starting with # are skipped; any other line fails the job.
         required: false
         type: string
       melos-version:
-        description: "Melos version used by bluefireteam/melos-action. Empty means the latest release."
+        description: "Melos version used by bluefireteam/melos-action. Pinned; bump it deliberately."
         required: false
         type: string
-        default: ''
+        default: '8.10.2'
 
     # Declared (optional) so callers can pass exactly these instead of
     # `secrets: inherit`. Callers using inherit keep working.
     secrets:
+      # Required, as the scanner at the pinned commit requires all three: a
+      # caller missing one fails at start, as it did with `secrets: inherit`.
       SNYK_SCANNER_TOKEN:
         description: Snyk token for the security scan
-        required: false
+        required: true
       SNYK_SCANNER_REGION:
         description: Snyk region for the security scan
-        required: false
+        required: true
       SNYK_GLOBAL_POLICY:
         description: Snyk policy for the security scan
-        required: false
+        required: true
 
 jobs:
   dart-scan:
@@ -76,12 +83,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          # The token is not left in .git/config for the steps that run package
+          # code; only the base-ref fetch below gets it.
+          persist-credentials: false
         
       - name: Fetch base ref
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: git fetch origin "${BASE_REF}" --depth=1
+          FETCH_TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "${FETCH_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch origin "${BASE_REF}" --depth=1
       # env_vars reaches the shell as data (env), never as script text, and
       # each key must be a plain variable name.
       - name: Set environment variables
@@ -90,20 +104,26 @@ jobs:
         run: |
           printf '%s\n' "${ENV_VARS}" | while IFS= read -r line
           do
-            if [ -n "$line" ]
+            line="${line%$'\r'}"   # tolerate CRLF input
+            # Skip blank and comment lines.
+            [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+            # Split the line into key and value based on "=" character.
+            key="${line%%=*}"        # Retain the part before the first "="
+            val="${line#*=}"         # Retain the part after the first "="
+            if ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [ "$key" = "$line" ]
             then
-              # Split the line into key and value based on "=" character.
-              key="${line%%=*}"        # Retain the part before the first "="
-              val="${line#*=}"         # Retain the part after the first "="
-              if ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [ "$key" = "$line" ]
-              then
-                echo "::error::env_vars line is not NAME=value (NAME: letters, digits, _)"
-                exit 1
-              fi
-              echo "::add-mask::$val"  # Mask values because they could be sensitive
-              echo "INFO: Setting variable $key"
-              echo "${key}=${val}" >> "$GITHUB_ENV"
+              echo "::error::env_vars line is not NAME=value (NAME: letters, digits, _)"
+              exit 1
             fi
+            # Names that would change how later steps run are not for env_vars.
+            case "$key" in
+              PATH|BASH_ENV|ENV|NODE_OPTIONS|LD_*|GITHUB_*|RUNNER_*|ACTIONS_*)
+                echo "::error::env_vars may not set $key"
+                exit 1 ;;
+            esac
+            echo "::add-mask::$val"  # Mask values because they could be sensitive
+            echo "INFO: Setting variable $key"
+            echo "${key}=${val}" >> "$GITHUB_ENV"
           done
 
       # Note: This workflow uses the latest stable version of the Fluter+Dart SDK.
@@ -127,15 +147,17 @@ jobs:
           lcov-file: ./coverage/lcov.info
       - name: Install pana
         if: ${{ inputs.package == true }}
-        run: dart pub global activate pana
+        run: dart pub global activate pana 0.23.19
       - name: Install jq
         if: ${{ inputs.package == true }}
         run: sudo apt-get update && sudo apt-get install -y jq
       - name: Run package analyzer
         if: ${{ inputs.package == true }}
+        env:
+          PANA_MIN_SCORE_INPUT: ${{ inputs.pana_min_score }}
         run: |
           export PATH="$PATH:$HOME/.pub-cache/bin"
-          export PANA_MIN_SCORE=${{ inputs.pana_min_score }}
+          export PANA_MIN_SCORE="${PANA_MIN_SCORE_INPUT}"
           
           mkdir -p pana_results          
           mkdir -p .github/scripts

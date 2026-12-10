@@ -25,8 +25,11 @@ jobs:
   publish-packages:
     name: Publish packages
     environment: release
+    # Publishing creates no tag, release or commit (melos-action at the pinned
+    # SHA pushes only when `tag`, and creates a release only when
+    # `create-release`, neither set here): read is enough.
     permissions:
-      contents: write
+      contents: read
       id-token: write # Required for authentication using OIDC
     runs-on: [ ubuntu-latest ]
     steps:

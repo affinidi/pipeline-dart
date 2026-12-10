@@ -19,15 +19,17 @@ on:
     # Declared (optional) so callers can pass exactly these instead of
     # `secrets: inherit`. Callers using inherit keep working.
     secrets:
+      # Required, as the scanner at the pinned commit requires all three: a
+      # caller missing one fails at start, as it did with `secrets: inherit`.
       SNYK_SCANNER_TOKEN:
         description: Snyk token for the security scan
-        required: false
+        required: true
       SNYK_SCANNER_REGION:
         description: Snyk region for the security scan
-        required: false
+        required: true
       SNYK_GLOBAL_POLICY:
         description: Snyk policy for the security scan
-        required: false
+        required: true
       RELEASE_BOT_APP_ID:
         description: GitHub App ID of the release bot
         required: false
@@ -54,6 +56,9 @@ jobs:
     environment: main
     concurrency: release
     if: ${{ !contains(github.event.head_commit.message, 'chore(release)') }}
+    # Everything that writes uses the app token below; GITHUB_TOKEN only reads.
+    permissions:
+      contents: read
     steps:
       - name: Generate token from app token #https://github.com/tibdex/github-app-token
         id: generate_token
@@ -61,6 +66,8 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PKEY }}
+          # Versioning pushes a commit and tags: nothing else.
+          permission-contents: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -71,13 +78,17 @@ jobs:
       # See: https://github.com/actions/create-github-app-token#configure-git-cli-for-an-apps-bot-user
       - name: Get GitHub App bot user ID
         id: get-user-id
-        run: echo "user-id=$(gh api "/users/${{ steps.generate_token.outputs.app-slug }}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
+        run: echo "user-id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+          APP_SLUG: ${{ steps.generate_token.outputs.app-slug }}
       - name: configure git
+        env:
+          APP_SLUG: ${{ steps.generate_token.outputs.app-slug }}
+          APP_USER_ID: ${{ steps.get-user-id.outputs.user-id }}
         run: |
-          git config user.name "${{ steps.generate_token.outputs.app-slug }}[bot]"
-          git config user.email "${{ steps.get-user-id.outputs.user-id }}+${{ steps.generate_token.outputs.app-slug }}[bot]@users.noreply.github.com"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_USER_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
       # Note: This workflow uses the latest stable version of the Flutter+Dart SDK.
       # You can specify other versions if desired, see documentation here:
       # https://github.com/flutter-actions/setup-flutter/blob/main/README.md

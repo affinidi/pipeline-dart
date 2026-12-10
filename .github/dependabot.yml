@@ -1,0 +1,8 @@
+# Keeps the SHA pins in .github/workflows current: each update arrives as a
+# reviewed PR instead of a moving tag.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

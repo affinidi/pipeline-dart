@@ -50,3 +50,33 @@ jobs:
     uses: affinidi/pipeline-dart/.github/workflows/publish.yaml@main
     secrets: inherit
 ```
+
+## Secrets and permissions
+
+Each workflow declares the secrets it reads, so a caller can pass exactly those instead of `secrets: inherit` (which still works). The caller's job must grant at least the permissions listed.
+
+| Workflow | Secrets | Caller grants |
+|---|---|---|
+| `check.yaml` | `SNYK_SCANNER_TOKEN`, `SNYK_SCANNER_REGION`, `SNYK_GLOBAL_POLICY` (required) | `contents: read`; `pull-requests: write` for the coverage and pana comments |
+| `release.yaml` | the three Snyk secrets (required), `RELEASE_BOT_APP_ID`, `RELEASE_BOT_PKEY` | `contents: read` |
+| `publish.yaml` | none | `contents: read`, `id-token: write` |
+| `integration-tests.yaml` | `TESTING_ENV_FILE_CONTENT` (optional) | `contents: read` |
+
+For example:
+
+```yaml
+jobs:
+  dart-pipeline:
+    uses: affinidi/pipeline-dart/.github/workflows/check.yaml@main
+    permissions:
+      contents: read
+      pull-requests: write
+    secrets:
+      SNYK_SCANNER_TOKEN: ${{ secrets.SNYK_SCANNER_TOKEN }}
+      SNYK_SCANNER_REGION: ${{ secrets.SNYK_SCANNER_REGION }}
+      SNYK_GLOBAL_POLICY: ${{ secrets.SNYK_GLOBAL_POLICY }}
+```
+
+## `env_vars` in `check.yaml`
+
+One `NAME=value` per line. `NAME` is letters, digits and `_`, and may not be a variable that changes how later steps run (`PATH`, `BASH_ENV`, `ENV`, `LD_*`, `NODE_OPTIONS`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`). Values are taken literally: `$VAR` and `$(...)` are not expanded. Blank lines and lines starting with `#` are skipped; any other line fails the job.
