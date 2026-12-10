@@ -11,17 +11,26 @@ on:
         required: true
         default: './packages/integration_tests'
       melos-version:
-        description: "Melos version used by bluefireteam/melos-action. Empty means the latest release."
+        description: "Melos version used by bluefireteam/melos-action. Pinned; bump it deliberately."
         type: string
         required: false
-        default: ''
+        default: '8.10.2'
+    secrets:
+      TESTING_ENV_FILE_CONTENT:
+        description: base64 of the .env file the integration tests read
+        required: false
 
 jobs:
   run_tests:
     runs-on: ubuntu-latest
+    # Tests only read the repository.
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Flutter
         uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
@@ -29,15 +38,14 @@ jobs:
           channel: stable
           version: ${{ inputs.flutter-version }}
 
-      - if: ${{ steps.testing-env-cache.outputs.cache-hit != 'true' }}
-        name: Prepare environment file
+      - name: Prepare environment file
         env:
           TESTING_ENV_FILE_CONTENT: ${{ secrets.TESTING_ENV_FILE_CONTENT }}
           WORKDIR: ${{ inputs.working-directory }}
-        run: echo $TESTING_ENV_FILE_CONTENT | base64 --decode > "$WORKDIR/.env"
+        run: printf '%s' "$TESTING_ENV_FILE_CONTENT" | base64 --decode > "$WORKDIR/.env"
 
       - name: Set up melos
-        uses: bluefireteam/melos-action@v3
+        uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
 
