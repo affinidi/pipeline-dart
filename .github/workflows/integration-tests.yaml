@@ -11,10 +11,13 @@ on:
         required: true
         default: './packages/integration_tests'
       melos-version:
-        description: "Melos version used by bluefireteam/melos-action. Pinned; bump it deliberately."
+        # Empty, not pinned: melos 7.4 and later need Dart 3.9, and this
+        # workflow's default Flutter (3.32.4) ships Dart 3.8. Pin it again
+        # together with a Flutter default that can run it.
+        description: "Melos version used by bluefireteam/melos-action. Empty installs the newest release that works with the job's Dart SDK."
         type: string
         required: false
-        default: '8.10.2'
+        default: ''
     secrets:
       TESTING_ENV_FILE_CONTENT:
         description: base64 of the .env file the integration tests read
