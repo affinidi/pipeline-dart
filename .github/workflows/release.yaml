@@ -16,19 +16,49 @@ on:
         required: false
         default: '8.7.0'
 
+    # Declared (optional) so callers can pass exactly these instead of
+    # `secrets: inherit`. Callers using inherit keep working.
+    secrets:
+      # Required, as the scanner at the pinned commit requires all three: a
+      # caller missing one fails at start, as it did with `secrets: inherit`.
+      SNYK_SCANNER_TOKEN:
+        description: Snyk token for the security scan
+        required: true
+      SNYK_SCANNER_REGION:
+        description: Snyk region for the security scan
+        required: true
+      SNYK_GLOBAL_POLICY:
+        description: Snyk policy for the security scan
+        required: true
+      RELEASE_BOT_APP_ID:
+        description: GitHub App ID of the release bot
+        required: false
+      RELEASE_BOT_PKEY:
+        description: private key of that GitHub App
+        required: false
+
 jobs:
   dart-scan:
-    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@main
+    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@5ef38f287d51633386c14e42ecd4e51ea4c8aa92 # main, 2026-11-25
+    # The scanner only reads the code: pass it its own secrets, not every one.
+    permissions:
+      contents: read
     with:
       repo-path: ${{ inputs.repo-path }}
       flutter-version: ${{ inputs.flutter-version }}
-    secrets: inherit
+    secrets:
+      SNYK_SCANNER_TOKEN: ${{ secrets.SNYK_SCANNER_TOKEN }}
+      SNYK_SCANNER_REGION: ${{ secrets.SNYK_SCANNER_REGION }}
+      SNYK_GLOBAL_POLICY: ${{ secrets.SNYK_GLOBAL_POLICY }}
   build:
     needs: [dart-scan]
     runs-on: ubuntu-latest
     environment: main
     concurrency: release
     if: ${{ !contains(github.event.head_commit.message, 'chore(release)') }}
+    # Everything that writes uses the app token below; GITHUB_TOKEN only reads.
+    permissions:
+      contents: read
     steps:
       - name: Generate token from app token #https://github.com/tibdex/github-app-token
         id: generate_token
@@ -36,6 +66,8 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PKEY }}
+          # Versioning pushes a commit and tags: nothing else.
+          permission-contents: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -46,13 +78,17 @@ jobs:
       # See: https://github.com/actions/create-github-app-token#configure-git-cli-for-an-apps-bot-user
       - name: Get GitHub App bot user ID
         id: get-user-id
-        run: echo "user-id=$(gh api "/users/${{ steps.generate_token.outputs.app-slug }}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
+        run: echo "user-id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+          APP_SLUG: ${{ steps.generate_token.outputs.app-slug }}
       - name: configure git
+        env:
+          APP_SLUG: ${{ steps.generate_token.outputs.app-slug }}
+          APP_USER_ID: ${{ steps.get-user-id.outputs.user-id }}
         run: |
-          git config user.name "${{ steps.generate_token.outputs.app-slug }}[bot]"
-          git config user.email "${{ steps.get-user-id.outputs.user-id }}+${{ steps.generate_token.outputs.app-slug }}[bot]@users.noreply.github.com"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_USER_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
       # Note: This workflow uses the latest stable version of the Flutter+Dart SDK.
       # You can specify other versions if desired, see documentation here:
       # https://github.com/flutter-actions/setup-flutter/blob/main/README.md
@@ -60,7 +96,7 @@ jobs:
         with:
           channel: stable
           version: ${{ inputs.flutter-version }}
-      - uses: bluefireteam/melos-action@v3
+      - uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
           run-versioning: true

@@ -26,28 +26,55 @@ on:
         default: true
         type: boolean
       env_vars:
-        description: "Environment variables that will be passed to the build"
+        description: >-
+          Environment variables for the build, one NAME=value per line. NAME is
+          letters, digits and _, and may not be one that changes how later steps
+          run (PATH, BASH_ENV, ENV, LD_*, NODE_OPTIONS, GITHUB_*, RUNNER_*,
+          ACTIONS_*). Values are literal, not shell-expanded. Blank lines and
+          lines starting with # are skipped; any other line fails the job.
         required: false
         type: string
       melos-version:
-        description: "Melos version used by bluefireteam/melos-action. Empty means the latest release."
+        description: "Melos version used by bluefireteam/melos-action. Pinned; bump it deliberately."
         required: false
         type: string
-        default: ''
+        default: '8.10.2'
+
+    # Declared (optional) so callers can pass exactly these instead of
+    # `secrets: inherit`. Callers using inherit keep working.
+    secrets:
+      # Required, as the scanner at the pinned commit requires all three: a
+      # caller missing one fails at start, as it did with `secrets: inherit`.
+      SNYK_SCANNER_TOKEN:
+        description: Snyk token for the security scan
+        required: true
+      SNYK_SCANNER_REGION:
+        description: Snyk region for the security scan
+        required: true
+      SNYK_GLOBAL_POLICY:
+        description: Snyk policy for the security scan
+        required: true
 
 jobs:
   dart-scan:
-    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@main
+    uses: affinidi/pipeline-security/.github/workflows/dart-scanner.yml@5ef38f287d51633386c14e42ecd4e51ea4c8aa92 # main, 2026-11-25
+    # The scanner only reads the code: pass it its own secrets, not every one.
+    permissions:
+      contents: read
     with:
       repo-path: ${{ inputs.repo-path }}
       flutter-version: ${{ inputs.flutter-version }}
-    secrets: inherit
+    secrets:
+      SNYK_SCANNER_TOKEN: ${{ secrets.SNYK_SCANNER_TOKEN }}
+      SNYK_SCANNER_REGION: ${{ secrets.SNYK_SCANNER_REGION }}
+      SNYK_GLOBAL_POLICY: ${{ secrets.SNYK_GLOBAL_POLICY }}
   build:
     needs: [dart-scan]
     runs-on: ubuntu-latest
     services:
       localstack:
-        image: localstack/localstack:4.14
+        # 4.14 pinned by digest: a re-pushed tag cannot change the image.
+        image: localstack/localstack:4.14@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
         ports:
           - 4566:4566
         options: --env KMS=true
@@ -56,24 +83,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          # The token is not left in .git/config for the steps that run package
+          # code; only the base-ref fetch below gets it.
+          persist-credentials: false
         
       - name: Fetch base ref
         if: github.event_name == 'pull_request'
-        run: git fetch origin ${{ github.event.pull_request.base.ref }} --depth=1
-      - name: Set environment variables
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          FETCH_TOKEN: ${{ github.token }}
         run: |
-          echo "${{ inputs.env_vars }}" | while IFS= read -r line
+          auth="$(printf 'x-access-token:%s' "${FETCH_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch origin "${BASE_REF}" --depth=1
+      # env_vars reaches the shell as data (env), never as script text, and
+      # each key must be a plain variable name.
+      - name: Set environment variables
+        env:
+          ENV_VARS: ${{ inputs.env_vars }}
+        run: |
+          printf '%s\n' "${ENV_VARS}" | while IFS= read -r line
           do
-            if [ -n "$line" ]
+            line="${line%$'\r'}"   # tolerate CRLF input
+            # Skip blank and comment lines.
+            [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+            # Split the line into key and value based on "=" character.
+            key="${line%%=*}"        # Retain the part before the first "="
+            val="${line#*=}"         # Retain the part after the first "="
+            if ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [ "$key" = "$line" ]
             then
-              # Split the line into key and value based on "=" character.
-              key="${line%%=*}"        # Retain the part before the first "="
-              val="${line#*=}"         # Retain the part after the first "="
-              echo "::add-mask::$val"  # Mask values because they could be sensitive
-              echo "INFO: Setting variable $key"
-              echo "${key}=${val}" >> "$GITHUB_ENV"
+              echo "::error::env_vars line is not NAME=value (NAME: letters, digits, _)"
+              exit 1
             fi
-          done      
+            # Names that would change how later steps run are not for env_vars.
+            case "$key" in
+              PATH|BASH_ENV|ENV|NODE_OPTIONS|LD_*|GITHUB_*|RUNNER_*|ACTIONS_*)
+                echo "::error::env_vars may not set $key"
+                exit 1 ;;
+            esac
+            echo "::add-mask::$val"  # Mask values because they could be sensitive
+            echo "INFO: Setting variable $key"
+            echo "${key}=${val}" >> "$GITHUB_ENV"
+          done
 
       # Note: This workflow uses the latest stable version of the Fluter+Dart SDK.
       # You can specify other versions if desired, see documentation here:
@@ -82,7 +133,7 @@ jobs:
         with:
           channel: stable
           version: ${{ inputs.flutter-version }}
-      - uses: bluefireteam/melos-action@v3
+      - uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
           melos-version: ${{ inputs.melos-version }}
       - name: Check formatting
@@ -91,20 +142,23 @@ jobs:
         run: melos analyze
       - name: Run tests
         run: melos test
-      - uses: romeovs/lcov-reporter-action@v0.3.1
+      - uses: romeovs/lcov-reporter-action@dda1c9b1fa1622b225e9acd87a248751dbcc6ada # v0.3.1
         with:
           lcov-file: ./coverage/lcov.info
       - name: Install pana
         if: ${{ inputs.package == true }}
-        run: dart pub global activate pana
+        run: dart pub global activate pana 0.23.19
       - name: Install jq
         if: ${{ inputs.package == true }}
         run: sudo apt-get update && sudo apt-get install -y jq
       - name: Run package analyzer
         if: ${{ inputs.package == true }}
+        env:
+          PANA_MIN_SCORE_INPUT: ${{ inputs.pana_min_score }}
+          PANA_ALLOW_FAILURE: ${{ inputs.pana_allow_failure }}
         run: |
           export PATH="$PATH:$HOME/.pub-cache/bin"
-          export PANA_MIN_SCORE=${{ inputs.pana_min_score }}
+          export PANA_MIN_SCORE="${PANA_MIN_SCORE_INPUT}"
           
           mkdir -p pana_results          
           mkdir -p .github/scripts
@@ -155,12 +209,15 @@ jobs:
           OVERALL_EXIT_CODE=0
           melos exec --no-private -- $GITHUB_WORKSPACE/.github/scripts/analyze_package.sh || OVERALL_EXIT_CODE=$?
           
-          if [ "${{ inputs.pana_allow_failure }}" = "false" ] && [ $OVERALL_EXIT_CODE -ne 0 ]; then
+          if [ "$PANA_ALLOW_FAILURE" = "false" ] && [ $OVERALL_EXIT_CODE -ne 0 ]; then
             exit $OVERALL_EXIT_CODE
           fi
       
       - name: Generate Pana Summary
         if: ${{ inputs.package == true && github.event_name == 'pull_request' }}
+        env:
+          PANA_MIN_SCORE_INPUT: ${{ inputs.pana_min_score }}
+          PANA_ALLOW_FAILURE: ${{ inputs.pana_allow_failure }}
         run: |
           echo "# 📊 Pana Analysis Results" > pana_summary.md
           echo "" >> pana_summary.md
@@ -176,7 +233,7 @@ jobs:
               if [ "$score" = "N/A" ]; then
                 status="❌ Failed"
                 issues="Analysis failed"
-              elif [ "$score" -lt ${{ inputs.pana_min_score }} ]; then
+              elif [ "$score" -lt "$PANA_MIN_SCORE_INPUT" ]; then
                 status="⚠️ Below threshold"
                 issues=$(jq -r '[.suggestions[]?.title // empty] | join(", ")' "$result_file" | head -c 100)
                 if [ ${#issues} -gt 95 ]; then
@@ -192,8 +249,8 @@ jobs:
           done
           
           echo "" >> pana_summary.md
-          echo "**Minimum required score:** ${{ inputs.pana_min_score }}" >> pana_summary.md
-          echo "**Allow failures:** ${{ inputs.pana_allow_failure }}" >> pana_summary.md
+          echo "**Minimum required score:** ${PANA_MIN_SCORE_INPUT}" >> pana_summary.md
+          echo "**Allow failures:** ${PANA_ALLOW_FAILURE}" >> pana_summary.md
       
       - name: Comment PR with Pana Results
         if: ${{ inputs.package == true && github.event_name == 'pull_request' }}
